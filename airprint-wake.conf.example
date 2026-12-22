@@ -30,7 +30,7 @@ Q_LASER_PORT=9100
 # The plug's Hubitat device id (one of HUBITAT_PLUG_IDS).
 Q_LASER_PLUG=201
 # A PPD name from `lpinfo -m` inside the container, or a driver URI. Empty means a raw queue.
-Q_LASER_PPD=postscript-hp:0/ppd/hplip/HP/hp-color_laserjet_m553-ps.ppd
+Q_LASER_PPD=postscript-hp:0/ppd/hplip/HP/hp-color_laserjet_4700-ps.ppd
 Q_LASER_INFO=Office laser (wakes the printer)
 Q_LASER_LOCATION=Office
 # A cold laser can take minutes to answer on 9100: how long to wait, how often to look, and how
@@ -40,7 +40,7 @@ Q_LASER_WAKE_POLL=5
 Q_LASER_WAKE_SETTLE=15
 # AirPrint record (yes by default for a queue with a PPD). Values iOS shows or checks:
 Q_LASER_AIRPRINT=yes
-Q_LASER_AIRPRINT_TY=HP Color LaserJet M553
+Q_LASER_AIRPRINT_TY=HP Color LaserJet 4700
 Q_LASER_AIRPRINT_URF=V1.4,CP1,W8,PQ4,SRGB24,RS600,DM1,FN3
 Q_LASER_AIRPRINT_TXT=Color=T Duplex=T Copies=T Collate=T printer-type=0x8090DE
 
