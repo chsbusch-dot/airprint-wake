@@ -1,0 +1,124 @@
+#!/bin/bash
+# CUPS backend "wake": switch the printer's smart plug on through the Hubitat Maker API, wait for
+# the printer to boot, then hand the job to the stock socket backend.
+# Device URI: wake://<printer-host>[:<port>] (port default 9100).
+#
+# Why: a printer on a smart plug that a hub rule switches off when idle is cold when a job
+# arrives. With this backend the job is accepted at once and printed when the printer is up;
+# nobody waits at the computer.
+#
+#   printer already answers on <port>  -> print now, Hubitat is not called
+#   printer silent                     -> Maker API "on", poll <port> until WAKE_TIMEOUT; also
+#                                         when the "on" call times out, as the hub may act late
+#   no answer, or Hubitat unreachable  -> exit 6 (CUPS_BACKEND_RETRY): the job stays queued and
+#                                         cupsd retries it after JobRetryInterval (cupsd.conf)
+#
+# Hubitat access comes from /run/airprint-wake/<queue>.env (tmpfs, written by entrypoint.sh), the
+# queue being the name cupsd passes in PRINTER: HUBITAT_HOST, HUBITAT_APP_ID and HUBITAT_TOKEN of
+# the Maker API instance the queues share, HUBITAT_DEVICE_ID (this queue's plug) and
+# HUBITAT_PLUG_IDS (every plug that instance may expose). The token never reaches an argv: curl
+# reads the URL from stdin.
+#
+# Runs as lp (mode 0755). Lines on stderr prefixed INFO:/ERROR: become the printer's state
+# message, so `lpstat -p` shows "waking the printer" while it boots.
+set -u
+
+if [ $# -eq 0 ]; then
+  # Device discovery: CUPS lists this backend but there is nothing to auto-detect.
+  echo 'network wake "Unknown" "Power on through Hubitat, then print over AppSocket"'
+  exit 0
+fi
+
+# Each queue switches its own plug: the env file is picked by the queue name, which goes into a
+# path, so it is checked by shape first.
+if [ -z "${WAKE_ENV_FILE:-}" ]; then
+  case "${PRINTER:-}" in
+    ''|*[!A-Za-z0-9_-]*) echo "ERROR: wake backend needs the queue name in PRINTER, got '${PRINTER:-}'" >&2; exit 5 ;;
+  esac
+fi
+ENV_FILE="${WAKE_ENV_FILE:-/run/airprint-wake/${PRINTER:-}.env}"
+SOCKET_BACKEND="${WAKE_SOCKET_BACKEND:-/usr/lib/cups/backend/socket}"
+WAKE_TIMEOUT="${WAKE_TIMEOUT:-300}"
+WAKE_POLL="${WAKE_POLL:-5}"
+WAKE_SETTLE="${WAKE_SETTLE:-15}"
+# cupsd passes only a sanitised environment to backends, so the timings come from the env file
+# too (entrypoint.sh copies them there); the defaults above cover a direct call.
+# shellcheck source=/dev/null
+[ -r "$ENV_FILE" ] && . "$ENV_FILE"
+
+uri="${DEVICE_URI:-$0}"
+case "$uri" in
+  wake://*) : ;;
+  *) echo "ERROR: wake backend needs DEVICE_URI wake://host[:port], got '$uri'" >&2; exit 5 ;;
+esac
+hostport="${uri#wake://}"
+hostport="${hostport%%/*}"
+host="${hostport%%:*}"
+port=9100
+[ "$hostport" != "$host" ] && port="${hostport#*:}"
+case "$port" in ''|*[!0-9]*) echo "ERROR: bad port in '$uri'" >&2; exit 5 ;; esac
+
+printer_up() { timeout 3 bash -c 'exec 3<>"/dev/tcp/$0/$1"' "$host" "$port" 2>/dev/null; }
+
+# Prints the response body. The URL goes to curl on stdin, never in argv (the token is in it).
+maker_api() {
+  printf 'url = "http://%s/apps/api/%s/%s?access_token=%s"\n' \
+    "$HUBITAT_HOST" "$HUBITAT_APP_ID" "$1" "$HUBITAT_TOKEN" |
+    curl -fsS --max-time 10 -K -
+}
+
+plug_on() {
+  [ -n "${HUBITAT_HOST:-}" ] && [ -n "${HUBITAT_APP_ID:-}" ] && [ -n "${HUBITAT_TOKEN:-}" ] &&
+    [ -n "${HUBITAT_DEVICE_ID:-}" ] && [ -n "${HUBITAT_PLUG_IDS:-}" ] || {
+    echo "ERROR: no Hubitat settings in $ENV_FILE, cannot power the printer on" >&2; return 1; }
+  local devices ids id own=no
+  devices="$(maker_api devices)" || { echo "ERROR: Hubitat Maker API did not answer" >&2; return 1; }
+  # The queues share the Maker API instance, and it may expose only their plugs
+  # (HUBITAT_PLUG_IDS): anything else means it was widened, and this queue switches nothing.
+  # This queue's own plug must be among them.
+  ids="$(printf '%s' "$devices" | jq -r '.[].id')" || { echo "ERROR: Maker API returned no device list" >&2; return 1; }
+  while IFS= read -r id; do
+    [ -n "$id" ] || continue
+    case "$id" in *[!0-9]*) echo "ERROR: the Maker API instance returned an odd device id" >&2; return 1 ;; esac
+    case ",$HUBITAT_PLUG_IDS," in
+      *",$id,"*) ;;
+      *) echo "ERROR: the Maker API instance exposes device $id, which is not a printer plug" >&2; return 1 ;;
+    esac
+    [ "$id" = "$HUBITAT_DEVICE_ID" ] && own=yes
+  done <<< "$ids"
+  [ "$own" = yes ] || {
+    echo "ERROR: the Maker API instance does not expose this printer's plug (device $HUBITAT_DEVICE_ID)" >&2; return 1; }
+  local rc=0
+  maker_api "devices/$HUBITAT_DEVICE_ID/on" >/dev/null || rc=$?
+  case "$rc" in
+    0) return 0 ;;
+    # curl's timeout (28): the hub got the command but has not answered yet. A hub that just
+    # rebooted has taken 14 s to switch a plug, so the plug may still come on.
+    28) echo "INFO: Maker API 'on' timed out, waiting for the printer anyway" >&2; return 2 ;;
+    *) echo "ERROR: Maker API 'on' failed" >&2; return 1 ;;
+  esac
+}
+
+if printer_up; then
+  echo "INFO: printer is on" >&2
+else
+  echo "INFO: printer is off, switching the plug on" >&2
+  plug_on || [ $? -eq 2 ] || exit 6
+  waited=0
+  until printer_up; do
+    if [ "$waited" -ge "$WAKE_TIMEOUT" ]; then
+      echo "ERROR: printer did not answer on $host:$port within ${WAKE_TIMEOUT}s; job stays queued" >&2
+      exit 6
+    fi
+    echo "INFO: waking the printer (${waited}s)" >&2
+    sleep "$WAKE_POLL"
+    waited=$((waited + WAKE_POLL))
+  done
+  # The JetDirect port opens a little before the engine is ready to take a job.
+  echo "INFO: printer answered after ${waited}s, letting it settle" >&2
+  sleep "$WAKE_SETTLE"
+fi
+
+DEVICE_URI="socket://$host:$port"
+export DEVICE_URI
+exec -a "$DEVICE_URI" "$SOCKET_BACKEND" "$@"

@@ -1,0 +1,11 @@
+# e2e.sh overlay: same image, caps and cupsd.conf as production, its own container and volumes.
+# e2e.sh writes the config (from airprint-wake.conf.example, pointed at test/fake_lan.py) and
+# passes it in AIRPRINT_WAKE_CONF.
+services:
+  airprint-wake:
+    container_name: airprint-wake-test
+volumes:
+  etc:
+    name: airprint-wake-test-etc
+  spool:
+    name: airprint-wake-test-spool

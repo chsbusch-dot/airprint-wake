@@ -1,0 +1,88 @@
+# airprint-wake configuration. Copy to airprint-wake.conf (or anywhere, and point
+# AIRPRINT_WAKE_CONF at it), then edit. docker compose reads this file as an env_file: one
+# KEY=VALUE per line, the value is the rest of the line (spaces allowed, no quotes needed),
+# lines starting with # are skipped. airprint-wake-up.sh checks every value before starting.
+#
+# The Maker API token is NOT in this file. airprint-wake-up.sh reads it from the environment
+# variable HUBITAT_TOKEN_ENV names (default HUBITAT_TOKEN) or, if HUBITAT_TOKEN_FILE is set,
+# from that file.
+
+# --- Hubitat -------------------------------------------------------------------------------
+# The hub's address (host or host:port) and the Maker API app the queues share.
+HUBITAT_HOST=192.0.2.10
+HUBITAT_APP_ID=101
+# Every device that Maker API instance may expose: the printers' plugs and nothing else. The
+# backend refuses to switch anything if the instance exposes a device not on this list, so a
+# widened Maker API never turns into a remote switch for the whole house.
+HUBITAT_PLUG_IDS=201,202
+# HUBITAT_TOKEN_ENV=HUBITAT_TOKEN
+# HUBITAT_TOKEN_FILE=/etc/airprint-wake/token
+
+# --- Queues --------------------------------------------------------------------------------
+# The queue ids, space-separated. Each id (capital letters and digits) owns a set of Q_<id>_*
+# keys. The first queue is the default unless another sets Q_<id>_DEFAULT=yes.
+QUEUES=LASER LABEL LABELRAW
+
+# A color laser with a PostScript PPD, offered to iPhones and iPads over AirPrint.
+Q_LASER_NAME=Office_Laser
+Q_LASER_HOST=printer.example.lan
+Q_LASER_PORT=9100
+# The plug's Hubitat device id (one of HUBITAT_PLUG_IDS).
+Q_LASER_PLUG=201
+# A PPD name from `lpinfo -m` inside the container, or a driver URI. Empty means a raw queue.
+Q_LASER_PPD=postscript-hp:0/ppd/hplip/HP/hp-color_laserjet_m553-ps.ppd
+Q_LASER_INFO=Office laser (wakes the printer)
+Q_LASER_LOCATION=Office
+# A cold laser can take minutes to answer on 9100: how long to wait, how often to look, and how
+# long to let it settle once the port opens (seconds).
+Q_LASER_WAKE_TIMEOUT=300
+Q_LASER_WAKE_POLL=5
+Q_LASER_WAKE_SETTLE=15
+# AirPrint record (yes by default for a queue with a PPD). Values iOS shows or checks:
+Q_LASER_AIRPRINT=yes
+Q_LASER_AIRPRINT_TY=HP Color LaserJet M553
+Q_LASER_AIRPRINT_URF=V1.4,CP1,W8,PQ4,SRGB24,RS600,DM1,FN3
+Q_LASER_AIRPRINT_TXT=Color=T Duplex=T Copies=T Collate=T printer-type=0x8090DE
+
+# A ZPL label printer driven through CUPS's sample Zebra driver, so an iPhone can print a PDF
+# label on it. OPTIONS are lpadmin -o defaults.
+Q_LABEL_NAME=Label
+Q_LABEL_HOST=192.0.2.21
+Q_LABEL_PLUG=202
+Q_LABEL_PPD=drv:///sample.drv/zebra.ppd
+Q_LABEL_INFO=Label printer 4x6 (wakes the printer)
+Q_LABEL_LOCATION=Shipping
+Q_LABEL_OPTIONS=PageSize=w288h432 Resolution=300dpi
+Q_LABEL_WAKE_TIMEOUT=120
+Q_LABEL_WAKE_POLL=2
+Q_LABEL_WAKE_SETTLE=5
+Q_LABEL_AIRPRINT_NAME=Label printer
+Q_LABEL_AIRPRINT_TY=Zebra ZPL Label Printer
+Q_LABEL_AIRPRINT_PRODUCT=(ZPL Label Printer)
+Q_LABEL_AIRPRINT_URF=V1.4,CP1,W8,PQ4,RS203,FN3
+Q_LABEL_AIRPRINT_TXT=Color=F Duplex=F Copies=T printer-type=0x9046
+
+# The same label printer as a raw queue, for a computer that renders the labels itself with the
+# vendor's driver. It shares the plug with Label. Raw queues get no AirPrint record.
+Q_LABELRAW_NAME=Label_Raw
+Q_LABELRAW_HOST=192.0.2.21
+Q_LABELRAW_PLUG=202
+Q_LABELRAW_INFO=Label printer, raw (wakes the printer)
+Q_LABELRAW_LOCATION=Shipping
+Q_LABELRAW_WAKE_TIMEOUT=120
+Q_LABELRAW_WAKE_POLL=2
+Q_LABELRAW_WAKE_SETTLE=5
+
+# --- Bonjour, paper, host ------------------------------------------------------------------
+# Publish the AirPrint records (yes/no), and only on this interface when set.
+AVAHI=yes
+AVAHI_IFACE=
+# Sizes every queue reports as loaded, which iPhones offer and preselect (PPD size names).
+# Include each label queue's PageSize.
+READY_PAPER_SIZES=Letter,Legal,Tabloid,4x6,Env10,w288h432
+TZ=America/Los_Angeles
+# airprint-wake-up.sh opens 631/tcp and 5353/udp in ufw from this source when set (a CIDR).
+UFW_ALLOW_FROM=192.0.2.0/24
+# Docker volume names for cupsd's state and spool, if you want others than the defaults.
+# AIRPRINT_WAKE_ETC_VOLUME=airprint-wake-etc
+# AIRPRINT_WAKE_SPOOL_VOLUME=airprint-wake-spool

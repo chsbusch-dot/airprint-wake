@@ -1,0 +1,6 @@
+# Real configuration and secrets stay out of git.
+airprint-wake.conf
+*.env
+*.token
+__pycache__/
+.venv/

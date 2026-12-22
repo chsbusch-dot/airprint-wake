@@ -1,0 +1,49 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  # Static checks and the docker-less tests (the up script and the wake backend against the fake
+  # LAN). Runs on the local runner pool when ACTIONS_LOCAL_RUNNER is set, else hosted. The local
+  # runner has no docker and no sudo, so nothing here needs either.
+  gate:
+    runs-on: ${{ (vars.ACTIONS_LOCAL_RUNNER == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","Linux","X64","airprint-wake-ci"]') || 'ubuntu-latest' }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Tools
+        run: python -m pip install --quiet shellcheck-py==0.10.0.1 ruff==0.8.6
+      - name: Lint
+        run: ./test/lint.sh
+      - name: Up script (docker-less)
+        run: bash test/up_check.sh
+      - name: Wake backend (docker-less)
+        run: bash test/backend.sh
+
+  # The image end to end through a real cupsd. Hosted on purpose: it needs docker, and host
+  # networking on 127.0.0.1:631, which the local runners do not offer.
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: compose config
+        run: HUBITAT_TOKEN=x AIRPRINT_WAKE_CONF=airprint-wake.conf.example docker compose -f compose.yaml config --quiet
+      - name: End to end
+        run: bash test/e2e.sh

@@ -1,0 +1,68 @@
+# airprint-wake: CUPS queues that accept a job at once and print it when the printer is up,
+# switching the printer's smart plug on through the Hubitat Maker API when it is off. README.md
+# has the why, the one-time Hubitat steps and the client setup.
+#
+# Host network, because Bonjour (mDNS, 5353/udp) does not cross a docker bridge and AirPrint
+# clients only find a queue that way. Listens on 631/tcp (IPP + the read-only CUPS web page);
+# limit 631/tcp and 5353/udp to your LAN with a host firewall (airprint-wake-up.sh can add the
+# ufw rules). Administration is localhost-only: `docker exec airprint-wake lpadmin ...`.
+#
+# Bring up with airprint-wake-up.sh, which checks the config, reads the Maker API token from the
+# environment variable or file the config names and passes it in as HUBITAT_TOKEN. Docker keeps
+# it in the container's environment (root-only config.v2.json); inside the container it lives
+# only in tmpfs.
+name: airprint-wake
+
+services:
+  airprint-wake:
+    build:
+      context: .
+      args:
+        DRIVER_PACKAGES: ${AIRPRINT_WAKE_DRIVER_PACKAGES-printer-driver-postscript-hp}
+    image: airprint-wake:local
+    container_name: ${AIRPRINT_WAKE_CONTAINER:-airprint-wake}
+    network_mode: host
+    restart: unless-stopped
+    init: true
+    env_file: ${AIRPRINT_WAKE_CONF:-./airprint-wake.conf}
+    environment:
+      HUBITAT_TOKEN: ${HUBITAT_TOKEN:?run airprint-wake-up.sh, which passes the Maker API token in}
+    volumes:
+      # printers.conf + PPDs (so queues keep their UUIDs and queued jobs survive a restart) and
+      # the spool (the jobs).
+      - etc:/etc/cups
+      - spool:/var/spool/cups
+    tmpfs:
+      - /run:size=16m
+    cap_drop:
+      - ALL
+    cap_add:
+      # cupsd binds 631, chowns spool files and runs filters/backends as lp; avahi drops to its
+      # own user. test/e2e.sh passes with exactly this set (and avahi starts under it).
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETUID
+      - SETGID
+      - KILL
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    cpus: 1.0
+    healthcheck:
+      # lpstat -r exits 0 with no scheduler too, so its answer is what counts.
+      test: ["CMD-SHELL", "lpstat -r | grep -qx 'scheduler is running'"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    logging:
+      driver: json-file
+      options: { max-size: "5m", max-file: "3" }
+
+volumes:
+  etc:
+    name: ${AIRPRINT_WAKE_ETC_VOLUME:-airprint-wake-etc}
+  spool:
+    name: ${AIRPRINT_WAKE_SPOOL_VOLUME:-airprint-wake-spool}
